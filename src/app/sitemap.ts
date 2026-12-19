@@ -2,6 +2,10 @@ import type { MetadataRoute } from "next";
 import { getAppUrl } from "@/lib/config";
 import { getStorefrontCatalogMeta } from "@/lib/catalog";
 
+// Read the catalog when the sitemap is requested, not while Vercel builds the
+// app. This keeps the production build independent of database reachability.
+export const dynamic = "force-dynamic";
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = getAppUrl();
   const { products, categories } = await getStorefrontCatalogMeta();

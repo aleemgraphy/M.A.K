@@ -115,9 +115,13 @@ Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL`, verify the M.A.K sending domain in
 - Import the repo and set all environment variables for Production and Preview.
 - Build command: `npm run build` (the `prebuild` script runs `prisma generate`).
 - Run `npm run db:deploy` against Neon from CI or locally before the first deployment.
+- Required for the site to serve data: `DATABASE_URL` (pooled). `DIRECT_URL` (unpooled) is used by `npm run db:deploy`; `DATABASE_URL_UNPOOLED`, `POSTGRES_URL_NON_POOLING`, `POSTGRES_URL` and `POSTGRES_PRISMA_URL` are also recognised fallbacks for common Neon/Vercel integrations.
+- After pointing at a fresh Neon database, run `npm run db:deploy` and `npm run db:seed` once. Without those steps the schema and starter catalog do not exist.
 - Ensure `MAK_DEMO_MODE` is unset/false in every hosted environment.
 - Verify the production domain in Resend and set `NEXT_PUBLIC_APP_URL` to the real https URL.
 - Confirm the Clerk owner allowlist and the production SMS allowlist.
+
+The production build does not query the database. Prisma is created lazily on the first runtime query and `/sitemap.xml` renders on demand, so a missing or unreachable database no longer breaks the Vercel build; it will instead surface as a runtime error until `DATABASE_URL` is correctly set.
 
 ## Tests and verification
 
