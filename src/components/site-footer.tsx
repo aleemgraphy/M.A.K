@@ -126,7 +126,7 @@ export function SiteFooter({
                   className="inline-flex items-center transition hover:text-white"
                 >
                   <Phone className="mr-2 h-4 w-4 shrink-0 text-orchid-400" />
-                  {settings.supportPhone}
+                  +256 702 244040
                 </a>
               </li>
               <li className="pt-1 text-xs leading-6 text-lilac-200/50">

@@ -8,10 +8,11 @@ export function isClerkConfigured() {
   );
 }
 
-export function hasBlobStorage() {
+export function hasObjectStorage() {
   return Boolean(
-    process.env.BLOB_READ_WRITE_TOKEN ||
-      (process.env.BLOB_STORE_ID && process.env.VERCEL_OIDC_TOKEN),
+    process.env.AWS_ACCESS_KEY_ID &&
+      process.env.AWS_SECRET_ACCESS_KEY &&
+      process.env.AWS_ENDPOINT_URL_S3,
   );
 }
 

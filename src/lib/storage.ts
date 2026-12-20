@@ -2,8 +2,13 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { del, get, put } from "@vercel/blob";
-import { hasBlobStorage, isDemoMode } from "./config";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { hasObjectStorage, isDemoMode } from "./config";
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
@@ -53,11 +58,60 @@ export function validateReceiptFile(file: File | null): UploadValidation {
 }
 
 function requireStorageOrDemo(action: string) {
-  if (!hasBlobStorage() && !isDemoMode()) {
+  if (!hasObjectStorage() && !isDemoMode()) {
     throw new Error(
-      `${action} needs Vercel Blob. Configure BLOB_READ_WRITE_TOKEN before uploads can be accepted.`,
+      `${action} needs Neon Object Storage. Pull the branch environment variables before uploads can be accepted.`,
     );
   }
+}
+
+let neonS3: S3Client | null = null;
+
+function getNeonS3() {
+  if (!neonS3) {
+    neonS3 = new S3Client({ forcePathStyle: true });
+  }
+  return neonS3;
+}
+
+function publicAssetUrl(key: string) {
+  const endpoint = process.env.AWS_ENDPOINT_URL_S3?.replace(/\/+$/, "");
+  if (!endpoint) return null;
+  return `${endpoint}/public-assets/${key
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+}
+
+async function putObject(bucket: string, key: string, file: File) {
+  await getNeonS3().send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: new Uint8Array(await file.arrayBuffer()),
+      ContentType: file.type,
+      CacheControl: bucket === "public-assets"
+        ? "public, max-age=31536000, immutable"
+        : "private, no-store",
+    }),
+  );
+}
+
+async function getObject(bucket: string, key: string) {
+  const result = await getNeonS3().send(
+    new GetObjectCommand({ Bucket: bucket, Key: key }),
+  );
+  if (!result.Body) return null;
+  return {
+    body: await result.Body.transformToByteArray(),
+    contentType: result.ContentType ?? "application/octet-stream",
+  };
+}
+
+async function deleteObject(bucket: string, key: string) {
+  await getNeonS3().send(
+    new DeleteObjectCommand({ Bucket: bucket, Key: key }),
+  );
 }
 
 export async function storeProductImage(file: File): Promise<{ url: string }> {
@@ -67,13 +121,12 @@ export async function storeProductImage(file: File): Promise<{ url: string }> {
 
   const fileName = `${randomUUID()}.${validation.extension}`;
 
-  if (hasBlobStorage()) {
-    const blob = await put(`products/${fileName}`, file, {
-      access: "public",
-      contentType: validation.contentType,
-      addRandomSuffix: false,
-    });
-    return { url: blob.url };
+  if (hasObjectStorage()) {
+    const key = `products/${fileName}`;
+    await putObject("public-assets", key, file);
+    const url = publicAssetUrl(key);
+    if (!url) throw new Error("Neon Object Storage endpoint is not configured.");
+    return { url };
   }
 
   const uploadDir = path.join(process.cwd(), "public", "uploads", "products");
@@ -96,14 +149,10 @@ export async function storeReceipt(
 
   const fileName = `${randomUUID()}.${validation.extension}`;
 
-  if (hasBlobStorage()) {
+  if (hasObjectStorage()) {
     const pathname = `receipts/${orderId}/${fileName}`;
-    const blob = await put(pathname, file, {
-      access: "private",
-      contentType: validation.contentType,
-      addRandomSuffix: false,
-    });
-    return { key: blob.pathname, contentType: validation.contentType, size: file.size };
+    await putObject("uploads", pathname, file);
+    return { key: pathname, contentType: validation.contentType, size: file.size };
   }
 
   const receiptDir = path.join(process.cwd(), ".data", "receipts", orderId);
@@ -142,11 +191,14 @@ export async function readReceipt(key: string): Promise<ReceiptFile | null> {
     }
   }
 
-  if (!hasBlobStorage()) return null;
+  if (!hasObjectStorage()) return null;
 
-  const blob = await get(key, { access: "private", useCache: false });
-  if (!blob || blob.statusCode !== 200 || !blob.stream) return null;
-  return { body: blob.stream, contentType: blob.blob.contentType };
+  try {
+    const file = await getObject("uploads", key);
+    return file;
+  } catch {
+    return null;
+  }
 }
 
 export async function deleteReceipt(key: string) {
@@ -159,7 +211,9 @@ export async function deleteReceipt(key: string) {
       }
       return;
     }
-    if (hasBlobStorage()) await del(key);
+    if (hasObjectStorage()) {
+      await deleteObject("uploads", key);
+    }
   } catch {
     // Cleanup of an old receipt is best-effort and must not fail an order update.
   }
